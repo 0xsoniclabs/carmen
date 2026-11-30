@@ -641,7 +641,8 @@ func addDeltaStockToCheckpoint(directory string, config MptConfig) error {
 	// earlier attempt stopped after creating it, the record is still missing.
 	_, _, branchDeltasDir, _, _ := getForestDirectories(directory)
 	if _, err := os.Stat(branchDeltasDir); err == nil {
-		if present && !meta.DeltaBranches {
+		if !meta.DeltaBranches {
+			meta.Configuration = config.Name
 			meta.DeltaBranches = true
 			return writeForestMetadata(metaFile, meta)
 		}
@@ -663,10 +664,7 @@ func addDeltaStockToCheckpoint(directory string, config MptConfig) error {
 		return err
 	}
 
-	// A new archive records the stock when its forest is created.
-	if !present {
-		return nil
-	}
+	meta.Configuration = config.Name
 	meta.DeltaBranches = true
 	return writeForestMetadata(metaFile, meta)
 }

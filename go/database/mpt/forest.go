@@ -271,7 +271,6 @@ func checkForestMetadata(directory string, config MptConfig, mode StorageMode) (
 	meta = ForestMetadata{
 		Configuration: config.Name,
 		Mutable:       mode == Mutable,
-		DeltaBranches: true,
 	}
 
 	// Update on-disk meta-data.
@@ -762,8 +761,10 @@ func (s *Forest) getSharedNode(ref *NodeReference) (*shared.Shared[Node], error)
 		value, e := s.branchDeltas.Get(id.Index())
 		if e == nil {
 			// The base is fetched through the regular path, which takes the
-			// transfer mutex itself; a concurrent fetch of this delta yields
-			// the same content and is resolved when adding it to the cache.
+			// transfer mutex itself. A concurrent fetch of this delta reads the
+			// same content: only archives contain delta nodes, and there a delta
+			// that other threads can reach is frozen. Duplicates are resolved
+			// when the node is added to the cache.
 			s.nodeTransferMutex.Unlock()
 			e = s.loadDeltaBase(&value)
 			s.nodeTransferMutex.Lock()
@@ -1146,7 +1147,7 @@ func (s writeBufferSink) Write(id NodeId, handle shared.ViewHandle[Node]) error 
 type ForestMetadata struct {
 	Configuration string
 	Mutable       bool
-	DeltaBranches bool // the forest has a stock of delta branches
+	DeltaBranches bool // the archive's stock of delta branches took part in its checkpoints
 }
 
 // ReadForestMetadata parses the content of the given file if it exists or returns

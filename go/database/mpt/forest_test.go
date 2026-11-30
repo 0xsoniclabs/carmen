@@ -189,9 +189,6 @@ func TestForest_OpenFileForest_CreatesTheDeltaStock(t *testing.T) {
 
 			_, _, deltaEncoder, _, _ := config.GetEncoders()
 			require.NoError(file.VerifyStock[uint64](filepath.Join(dir, "branch_deltas"), deltaEncoder))
-			meta, _, err := ReadForestMetadata(filepath.Join(dir, "forest.json"))
-			require.NoError(err)
-			require.True(meta.DeltaBranches)
 		})
 	}
 }

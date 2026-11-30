@@ -3371,8 +3371,10 @@ func TestArchiveTrie_addDeltaStockToCheckpoint_AddsAStockCoveringTheLastCheckpoi
 
 func TestArchiveTrie_addDeltaStockToCheckpoint_RecordsTheStockInTheForestMetadata(t *testing.T) {
 	tests := map[string]func(t *testing.T, dir string){
-		"missing stock": func(*testing.T, string) {},
+		"new archive":   func(*testing.T, string) {},
+		"missing stock": createArchiveWithoutDeltaStock,
 		"stock created by an interrupted attempt": func(t *testing.T, dir string) {
+			createArchiveWithoutDeltaStock(t, dir)
 			_, _, encoder, _, _ := S5ArchiveConfig.GetEncoders()
 			require.NoError(t, file.JoinCheckpoint[uint64](encoder, filepath.Join(dir, "branch_deltas"), 2))
 		},
@@ -3381,7 +3383,6 @@ func TestArchiveTrie_addDeltaStockToCheckpoint_RecordsTheStockInTheForestMetadat
 		t.Run(name, func(t *testing.T) {
 			require := require.New(t)
 			dir := t.TempDir()
-			createArchiveWithoutDeltaStock(t, dir)
 			setup(t, dir)
 
 			require.NoError(addDeltaStockToCheckpoint(dir, S5ArchiveConfig))
