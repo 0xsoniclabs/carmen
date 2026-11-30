@@ -32,7 +32,7 @@ func TestStress_CanHandleLargeBlock(t *testing.T) {
 			}
 			t.Parallel()
 			dir := t.TempDir()
-			s, err := config.createState(dir)
+			s, err := createStressState(config, dir)
 			if err != nil {
 				t.Fatalf("failed to initialize state %s; %s", config.name(), err)
 			}
@@ -74,7 +74,7 @@ func TestStress_CanHandleDeleteOfLargeAccount(t *testing.T) {
 			}
 			t.Parallel()
 			dir := t.TempDir()
-			s, err := config.createState(dir)
+			s, err := createStressState(config, dir)
 			if err != nil {
 				t.Fatalf("failed to initialize state %s; %s", config.name(), err)
 			}
@@ -130,4 +130,15 @@ func TestStress_CanHandleDeleteOfLargeAccount(t *testing.T) {
 			}
 		})
 	}
+}
+
+// createStressState opens a state with the default node caches of 10M nodes,
+// instead of the small ones used by the other tests.
+func createStressState(config namedStateConfig, directory string) (state.State, error) {
+	return state.NewState(state.Parameters{
+		Directory: directory,
+		Variant:   config.config.Variant,
+		Schema:    config.config.Schema,
+		Archive:   config.config.Archive,
+	})
 }
