@@ -4203,158 +4203,94 @@ func BenchmarkArchiveFlush_Roots(b *testing.B) {
 	}
 }
 
-func TestArchiveTrie_Add_StoresClonedBranchesAsDeltasOfTheLastFullBranch(t *testing.T) {
-	require := require.New(t)
-	dir := t.TempDir()
-	archive, err := OpenArchiveTrie(dir, S5ArchiveConfig, NodeCacheConfig{Capacity: 1024}, ArchiveConfig{})
-	require.NoError(err)
+func TestArchiveTrie_Add_ClonesBranchesAsDeltasUntilTheSlotsAreExceeded(t *testing.T) {
+	tests := map[string]struct {
+		changes [][]int // picked accounts changed by each block after block 0
+		isDelta []bool  // whether the root of each block is a delta of the root of block 0
+	}{
+		"a frozen delta exceeding the slots is cloned as a full branch": {changes: [][]int{{0}, {1}, {2}}, isDelta: []bool{false, true, true, false}},
+		"a delta exceeding the slots within a block is replaced":        {changes: [][]int{{0, 1, 2}}, isDelta: []bool{false, false}},
+	}
+	for name, test := range tests {
+		t.Run(name, func(t *testing.T) {
+			require := require.New(t)
+			dir := t.TempDir()
+			archive, err := OpenArchiveTrie(dir, S5ArchiveConfig, NodeCacheConfig{Capacity: 1024}, ArchiveConfig{})
+			require.NoError(err)
 
-	// Accounts grouped by the root child their hashed address falls into.
-	byNibble := map[Nibble][]common.Address{}
-	for i := range 256 {
-		addr := common.Address{byte(i)}
-		nibble := AddressToNibblePath(addr, archive.forest)[0]
-		byNibble[nibble] = append(byNibble[nibble], addr)
-	}
-	require.Len(byNibble, 16)
-	var nibbles []Nibble
-	for nibble := range byNibble {
-		nibbles = append(nibbles, nibble)
-	}
-	slices.Sort(nibbles)
-	accountAt := func(nibble, pos int) common.Address {
-		return byNibble[nibbles[nibble]][pos]
-	}
-	updateOf := func(balance int, addrs ...common.Address) common.Update {
-		update := common.Update{}
-		for _, addr := range addrs {
-			update.Balances = append(update.Balances, common.BalanceUpdate{Account: addr, Balance: amount.New(uint64(balance))})
-		}
-		return update
-	}
-
-	// Block 0 fills all root children, block 1 and 2 each change one child,
-	// block 3 changes three children in one block, exceeding the delta slots.
-	all := make([]common.Address, 0, 256)
-	for _, addrs := range byNibble {
-		all = append(all, addrs...)
-	}
-	require.NoError(archive.Add(0, updateOf(1, all...), nil))
-	require.NoError(archive.Add(1, updateOf(2, accountAt(0, 0)), nil))
-	require.NoError(archive.Add(2, updateOf(3, accountAt(1, 0)), nil))
-	require.NoError(archive.Add(3, updateOf(4, accountAt(2, 0), accountAt(3, 0), accountAt(4, 0)), nil))
-
-	rootOf := func(block uint64) NodeId {
-		root, err := archive.roots.get(block)
-		require.NoError(err)
-		return root.NodeRef.Id()
-	}
-	baseOf := func(id NodeId) NodeId {
-		ref := NewNodeReference(id)
-		handle, err := archive.forest.getReadAccess(&ref)
-		require.NoError(err)
-		defer handle.Release()
-		return handle.Get().(*BranchNode).base
-	}
-	require.False(rootOf(0).IsDeltaBranch())
-	require.True(rootOf(1).IsDeltaBranch())
-	require.True(rootOf(2).IsDeltaBranch())
-	require.False(rootOf(3).IsDeltaBranch())
-	require.Equal(rootOf(0), baseOf(rootOf(1)))
-	require.Equal(rootOf(0), baseOf(rootOf(2)))
-	require.NoError(archive.Close())
-
-	// Deltas are completed from their base when loaded from disk.
-	archive, err = OpenArchiveTrie(dir, S5ArchiveConfig, NodeCacheConfig{Capacity: 1024}, ArchiveConfig{})
-	require.NoError(err)
-	for block := range uint64(4) {
-		for nibble := range 16 {
-			for pos, addr := range byNibble[nibbles[nibble]] {
-				want := uint64(1)
-				if pos == 0 {
-					switch {
-					case nibble == 0 && block >= 1:
-						want = 2
-					case nibble == 1 && block >= 2:
-						want = 3
-					case nibble >= 2 && nibble <= 4 && block >= 3:
-						want = 4
-					}
+			// Accounts in different children of the root.
+			var picked []common.Address
+			seen := map[Nibble]bool{}
+			for i := 0; len(picked) <= deltaSlots; i++ {
+				addr := common.Address{byte(i)}
+				if nibble := AddressToNibblePath(addr, archive.forest)[0]; !seen[nibble] {
+					seen[nibble] = true
+					picked = append(picked, addr)
 				}
-				balance, err := archive.GetBalance(block, addr)
-				require.NoError(err)
-				require.Equal(amount.New(want), balance)
 			}
-		}
-	}
-	require.NoError(archive.Close())
 
-	require.NoError(VerifyArchiveTrie(context.Background(), dir, S5ArchiveConfig, NilVerificationObserver{}))
-}
+			blocks := [][]common.Address{picked}
+			for _, change := range test.changes {
+				var addrs []common.Address
+				for _, i := range change {
+					addrs = append(addrs, picked[i])
+				}
+				blocks = append(blocks, addrs)
+			}
+			balances := map[common.Address]uint64{}
+			var want []map[common.Address]uint64
+			for block, addrs := range blocks {
+				update := common.Update{}
+				for _, addr := range addrs {
+					balances[addr] = uint64(block + 1)
+					update.Balances = append(update.Balances, common.BalanceUpdate{Account: addr, Balance: amount.New(uint64(block + 1))})
+				}
+				require.NoError(archive.Add(uint64(block), update, nil))
+				want = append(want, maps.Clone(balances))
+			}
 
-func TestArchiveTrie_Add_ReplacesADeltaExceedingTheSlotsWithinABlock(t *testing.T) {
-	require := require.New(t)
-	dir := t.TempDir()
-	archive, err := OpenArchiveTrie(dir, S5ArchiveConfig, NodeCacheConfig{Capacity: 1024}, ArchiveConfig{})
-	require.NoError(err)
+			baseOf := func(id NodeId) NodeId {
+				ref := NewNodeReference(id)
+				handle, err := archive.forest.getReadAccess(&ref)
+				require.NoError(err)
+				defer handle.Release()
+				return handle.Get().(*BranchNode).base
+			}
+			var roots []NodeId
+			for block, isDelta := range test.isDelta {
+				root, err := archive.roots.get(uint64(block))
+				require.NoError(err)
+				roots = append(roots, root.NodeRef.Id())
+				require.Equal(isDelta, roots[block].IsDeltaBranch())
+				if isDelta {
+					require.Equal(roots[0], baseOf(roots[block]))
+				}
+			}
 
-	// Block 0 creates a root branch, block 1 changes one more of its children
-	// than the delta slots allow, so the root delta is replaced within the block.
-	update := common.Update{}
-	changed := map[Nibble]common.Address{}
-	for i := range 256 {
-		addr := common.Address{byte(i)}
-		update.Balances = append(update.Balances, common.BalanceUpdate{Account: addr, Balance: amount.New(1)})
-		nibble := AddressToNibblePath(addr, archive.forest)[0]
-		if _, found := changed[nibble]; !found && len(changed) <= deltaSlots {
-			changed[nibble] = addr
-		}
-	}
-	require.Len(changed, deltaSlots+1)
-	require.NoError(archive.Add(0, update, nil))
-	update = common.Update{}
-	for _, addr := range changed {
-		update.Balances = append(update.Balances, common.BalanceUpdate{Account: addr, Balance: amount.New(2)})
-	}
-	require.NoError(archive.Add(1, update, nil))
+			// A delta replaced within a block was released, so every delta based
+			// on a root is itself a root.
+			ids, err := archive.forest.(*Forest).branchDeltas.GetIds()
+			require.NoError(err)
+			for i := ids.GetLowerBound(); i < ids.GetUpperBound(); i++ {
+				if id := DeltaBranchId(i); ids.Contains(i) && slices.Contains(roots, baseOf(id)) {
+					require.Contains(roots, id)
+				}
+			}
+			require.NoError(archive.Close())
 
-	rootOf := func(block uint64) NodeId {
-		root, err := archive.roots.get(block)
-		require.NoError(err)
-		return root.NodeRef.Id()
-	}
-	baseOf := func(id NodeId) NodeId {
-		ref := NewNodeReference(id)
-		handle, err := archive.forest.getReadAccess(&ref)
-		require.NoError(err)
-		defer handle.Release()
-		return handle.Get().(*BranchNode).base
-	}
-	require.False(rootOf(1).IsDeltaBranch())
-	require.NotEqual(rootOf(0), rootOf(1))
+			// Deltas are completed from their base when loaded from disk.
+			archive, err = OpenArchiveTrie(dir, S5ArchiveConfig, NodeCacheConfig{Capacity: 1024}, ArchiveConfig{})
+			require.NoError(err)
+			for block, balances := range want {
+				for addr, balance := range balances {
+					got, err := archive.GetBalance(uint64(block), addr)
+					require.NoError(err)
+					require.Equal(amount.New(balance), got)
+				}
+			}
+			require.NoError(archive.Close())
 
-	// The delta made for the first change was released, so no delta is
-	// based on the old root.
-	ids, err := archive.forest.(*Forest).branchDeltas.GetIds()
-	require.NoError(err)
-	for i := ids.GetLowerBound(); i < ids.GetUpperBound(); i++ {
-		if ids.Contains(i) {
-			require.NotEqual(rootOf(0), baseOf(DeltaBranchId(i)))
-		}
+			require.NoError(VerifyArchiveTrie(context.Background(), dir, S5ArchiveConfig, NilVerificationObserver{}))
+		})
 	}
-	require.NoError(archive.Close())
-
-	archive, err = OpenArchiveTrie(dir, S5ArchiveConfig, NodeCacheConfig{Capacity: 1024}, ArchiveConfig{})
-	require.NoError(err)
-	for _, addr := range changed {
-		balance, err := archive.GetBalance(0, addr)
-		require.NoError(err)
-		require.Equal(amount.New(1), balance)
-		balance, err = archive.GetBalance(1, addr)
-		require.NoError(err)
-		require.Equal(amount.New(2), balance)
-	}
-	require.NoError(archive.Close())
-
-	require.NoError(VerifyArchiveTrie(context.Background(), dir, S5ArchiveConfig, NilVerificationObserver{}))
 }
