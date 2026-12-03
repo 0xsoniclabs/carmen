@@ -869,10 +869,16 @@ func (n *BranchNode) ApplyDeltaBase(base *BranchNode) {
 // cloneForChange creates a mutable copy of this frozen node able to hold a
 // change of the child at the given index, as a delta if the slots allow it.
 func (n *BranchNode) cloneForChange(manager NodeManager, thisRef *NodeReference, index byte) (NodeReference, shared.WriteHandle[Node], error) {
-	asDelta := !n.isDelta() || n.fitsDelta(index)
-	create := manager.createBranch
-	if asDelta {
-		create = manager.createDeltaBranch
+	var create func() (NodeReference, shared.WriteHandle[Node], error)
+	var base NodeId
+	var deltaMask uint16
+	switch {
+	case !n.isDelta():
+		create, base, deltaMask = manager.createDeltaBranch, thisRef.Id(), 1<<index
+	case !n.fitsDelta(index):
+		create, base, deltaMask = manager.createBranch, EmptyId(), 0
+	default:
+		create, base, deltaMask = manager.createDeltaBranch, n.base, n.deltaMask|1<<index
 	}
 	newRef, handle, err := create()
 	if err != nil {
@@ -880,16 +886,8 @@ func (n *BranchNode) cloneForChange(manager NodeManager, thisRef *NodeReference,
 	}
 	newNode := handle.Get().(*BranchNode)
 	*newNode = *n
-	if !asDelta {
-		newNode.base = EmptyId()
-		newNode.deltaMask = 0
-	} else if !n.isDelta() {
-		newNode.base = thisRef.Id()
-		newNode.deltaMask = 0
-	}
-	if asDelta {
-		newNode.deltaMask |= 1 << index
-	}
+	newNode.base = base
+	newNode.deltaMask = deltaMask
 	newNode.markDirty()
 	newNode.markMutable()
 	return newRef, handle, nil
