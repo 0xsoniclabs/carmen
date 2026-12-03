@@ -12,6 +12,7 @@ package io
 
 import (
 	"bytes"
+	"encoding/binary"
 	"errors"
 	"fmt"
 	"os"
@@ -207,6 +208,51 @@ func TestNodeSource_get_FailsIfDeltaBaseIsNotAFullBranch(t *testing.T) {
 			require.ErrorContains(err, "is not a full branch node")
 		})
 	}
+}
+
+func TestNodeSource_get_CompletesADeltaFromItsBase(t *testing.T) {
+	require := require.New(t)
+	config := mpt.S5LiveConfig
+	dir := t.TempDir()
+	forest, err := mpt.OpenFileForest(dir, config, mpt.ForestConfig{Mode: mpt.Mutable, NodeCacheConfig: mpt.NodeCacheConfig{Capacity: 1024}})
+	require.NoError(err)
+	require.NoError(forest.Close())
+
+	// Branch 0 has a child at 5, its delta replaces the child at 3.
+	_, branchEncoder, deltaEncoder, _, _ := config.GetEncoders()
+	base := mpt.BranchNode{}
+	base.GetChildren()[5] = mpt.NewNodeReference(mpt.ValueId(9))
+	branches, err := file.OpenStock[uint64](branchEncoder, path.Join(dir, "branches"))
+	require.NoError(err)
+	_, err = branches.New()
+	require.NoError(err)
+	require.NoError(branches.Set(0, base))
+	require.NoError(branches.Close())
+
+	// The base and the mask are the first entries of an encoded delta node.
+	encoded := make([]byte, deltaEncoder.GetEncodedSize())
+	baseId := mpt.BranchId(0)
+	mpt.NodeIdEncoder{}.Store(encoded, &baseId)
+	binary.BigEndian.PutUint16(encoded[mpt.NodeIdEncoder{}.GetEncodedSize():], 1<<3)
+	var delta mpt.BranchNode
+	require.NoError(deltaEncoder.Load(encoded, &delta))
+	delta.GetChildren()[3] = mpt.NewNodeReference(mpt.ValueId(7))
+	deltas, err := file.OpenStock[uint64](deltaEncoder, path.Join(dir, "branch_deltas"))
+	require.NoError(err)
+	_, err = deltas.New()
+	require.NoError(err)
+	require.NoError(deltas.Set(0, delta))
+	require.NoError(deltas.Close())
+
+	source, err := (&stockNodeSourceFactory{directory: dir, config: config}).open()
+	require.NoError(err)
+	defer func() { require.NoError(source.Close()) }()
+
+	node, err := source.get(mpt.DeltaBranchId(0))
+	require.NoError(err)
+	children := node.(*mpt.BranchNode).GetChildren()
+	require.Equal(mpt.ValueId(7), children[3].Id())
+	require.Equal(mpt.ValueId(9), children[5].Id())
 }
 
 func TestVisit_CanHandleSlowConsumer(t *testing.T) {
