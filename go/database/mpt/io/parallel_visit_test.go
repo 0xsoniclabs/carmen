@@ -12,6 +12,7 @@ package io
 
 import (
 	"bytes"
+	"encoding/binary"
 	"errors"
 	"fmt"
 	"os"
@@ -22,6 +23,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/0xsoniclabs/carmen/go/backend/stock"
 	"github.com/0xsoniclabs/carmen/go/backend/stock/file"
 	"github.com/0xsoniclabs/carmen/go/common"
 	"github.com/0xsoniclabs/carmen/go/common/amount"
@@ -158,18 +160,99 @@ func TestNodeSource_CanRead_Nodes(t *testing.T) {
 	}
 }
 
-func TestNodeSource_get_FailsForADeltaBranch(t *testing.T) {
+func TestNodeSource_get_FailsIfDeltaBaseIsNotAFullBranch(t *testing.T) {
+	tests := map[string]mpt.NodeId{
+		"empty":     mpt.EmptyId(),
+		"account":   mpt.AccountId(0),
+		"extension": mpt.ExtensionId(0),
+		"value":     mpt.ValueId(0),
+		"delta":     mpt.DeltaBranchId(0),
+	}
+	for name, base := range tests {
+		t.Run(name, func(t *testing.T) {
+			require := require.New(t)
+			config := mpt.S5LiveConfig
+			dir := t.TempDir()
+			forest, err := mpt.OpenFileForest(dir, config, mpt.ForestConfig{Mode: mpt.Mutable, NodeCacheConfig: mpt.NodeCacheConfig{Capacity: 1024}})
+			require.NoError(err)
+			require.NoError(forest.Close())
+
+			// Branch 0 exists, such that only the type of the base is wrong.
+			_, branchEncoder, deltaEncoder, _, _ := config.GetEncoders()
+			for directory, encoder := range map[string]stock.ValueEncoder[mpt.BranchNode]{
+				"branches":      branchEncoder,
+				"branch_deltas": deltaEncoder,
+			} {
+				nodes, err := file.OpenStock[uint64](encoder, path.Join(dir, directory))
+				require.NoError(err)
+				_, err = nodes.New()
+				require.NoError(err)
+				require.NoError(nodes.Set(0, mpt.BranchNode{}))
+				require.NoError(nodes.Close())
+			}
+
+			// The base is the first entry of an encoded delta node.
+			encodedBase := make([]byte, mpt.NodeIdEncoder{}.GetEncodedSize())
+			mpt.NodeIdEncoder{}.Store(encodedBase, &base)
+			values, err := os.OpenFile(path.Join(dir, "branch_deltas", "values.dat"), os.O_WRONLY, 0600)
+			require.NoError(err)
+			_, err = values.WriteAt(encodedBase, 0)
+			require.NoError(err)
+			require.NoError(values.Close())
+
+			source, err := (&stockNodeSourceFactory{directory: dir, config: config}).open()
+			require.NoError(err)
+			defer func() { require.NoError(source.Close()) }()
+
+			_, err = source.get(mpt.DeltaBranchId(0))
+			require.ErrorContains(err, "is not a full branch node")
+		})
+	}
+}
+
+func TestNodeSource_get_CompletesADeltaFromItsBase(t *testing.T) {
 	require := require.New(t)
+	config := mpt.S5LiveConfig
 	dir := t.TempDir()
-	forest, err := mpt.OpenFileForest(dir, mpt.S5LiveConfig, mpt.ForestConfig{Mode: mpt.Mutable, NodeCacheConfig: mpt.NodeCacheConfig{Capacity: 1024}})
+	forest, err := mpt.OpenFileForest(dir, config, mpt.ForestConfig{Mode: mpt.Mutable, NodeCacheConfig: mpt.NodeCacheConfig{Capacity: 1024}})
 	require.NoError(err)
 	require.NoError(forest.Close())
-	source, err := (&stockNodeSourceFactory{directory: dir, config: mpt.S5LiveConfig}).open()
+
+	// Branch 0 has a child at 5, its delta replaces the child at 3.
+	_, branchEncoder, deltaEncoder, _, _ := config.GetEncoders()
+	base := mpt.BranchNode{}
+	base.GetChildren()[5] = mpt.NewNodeReference(mpt.ValueId(9))
+	branches, err := file.OpenStock[uint64](branchEncoder, path.Join(dir, "branches"))
+	require.NoError(err)
+	_, err = branches.New()
+	require.NoError(err)
+	require.NoError(branches.Set(0, base))
+	require.NoError(branches.Close())
+
+	// The base and the mask are the first entries of an encoded delta node.
+	encoded := make([]byte, deltaEncoder.GetEncodedSize())
+	baseId := mpt.BranchId(0)
+	mpt.NodeIdEncoder{}.Store(encoded, &baseId)
+	binary.BigEndian.PutUint16(encoded[mpt.NodeIdEncoder{}.GetEncodedSize():], 1<<3)
+	var delta mpt.BranchNode
+	require.NoError(deltaEncoder.Load(encoded, &delta))
+	delta.GetChildren()[3] = mpt.NewNodeReference(mpt.ValueId(7))
+	deltas, err := file.OpenStock[uint64](deltaEncoder, path.Join(dir, "branch_deltas"))
+	require.NoError(err)
+	_, err = deltas.New()
+	require.NoError(err)
+	require.NoError(deltas.Set(0, delta))
+	require.NoError(deltas.Close())
+
+	source, err := (&stockNodeSourceFactory{directory: dir, config: config}).open()
 	require.NoError(err)
 	defer func() { require.NoError(source.Close()) }()
 
-	_, err = source.get(mpt.DeltaBranchId(0))
-	require.ErrorContains(err, "delta branch node D-0 is not supported")
+	node, err := source.get(mpt.DeltaBranchId(0))
+	require.NoError(err)
+	children := node.(*mpt.BranchNode).GetChildren()
+	require.Equal(mpt.ValueId(7), children[3].Id())
+	require.Equal(mpt.ValueId(9), children[5].Id())
 }
 
 func TestVisit_CanHandleSlowConsumer(t *testing.T) {
@@ -493,7 +576,7 @@ func TestSource_EmptyNodeId(t *testing.T) {
 }
 
 func TestOpenSource_Failing_MissingFiles(t *testing.T) {
-	tests := []string{"accounts", "extensions", "branches", "values"}
+	tests := []string{"accounts", "extensions", "branches", "branch_deltas", "values"}
 
 	for _, config := range allMptConfigs {
 		for _, test := range tests {
@@ -502,7 +585,7 @@ func TestOpenSource_Failing_MissingFiles(t *testing.T) {
 
 				dir := t.TempDir()
 				fmt.Printf("%s %s %s\n", config.Name, test, dir)
-				aEnc, bEnc, _, eEnc, vEnc := config.GetEncoders()
+				aEnc, bEnc, dEnc, eEnc, vEnc := config.GetEncoders()
 				// create all stocks first
 				stock1, err := file.OpenStock[uint64, mpt.AccountNode](aEnc, path.Join(dir, "accounts"))
 				if err != nil {
@@ -533,6 +616,14 @@ func TestOpenSource_Failing_MissingFiles(t *testing.T) {
 					t.Fatalf("failed to open stock: %v", err)
 				}
 				if err := stock4.Close(); err != nil {
+					t.Fatalf("failed to close stock: %v", err)
+				}
+
+				stock5, err := file.OpenStock[uint64, mpt.BranchNode](dEnc, path.Join(dir, "branch_deltas"))
+				if err != nil {
+					t.Fatalf("failed to open stock: %v", err)
+				}
+				if err := stock5.Close(); err != nil {
 					t.Fatalf("failed to close stock: %v", err)
 				}
 

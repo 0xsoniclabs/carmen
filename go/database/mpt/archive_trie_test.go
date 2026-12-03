@@ -4202,3 +4202,95 @@ func BenchmarkArchiveFlush_Roots(b *testing.B) {
 		}
 	}
 }
+
+func TestArchiveTrie_Add_ClonesBranchesAsDeltasUntilTheSlotsAreExceeded(t *testing.T) {
+	tests := map[string]struct {
+		changes [][]int // picked accounts changed by each block after block 0
+		isDelta []bool  // whether the root of each block is a delta of the root of block 0
+	}{
+		"a frozen delta exceeding the slots is cloned as a full branch": {changes: [][]int{{0}, {1}, {2}}, isDelta: []bool{false, true, true, false}},
+		"a delta exceeding the slots within a block is replaced":        {changes: [][]int{{0, 1, 2}}, isDelta: []bool{false, false}},
+	}
+	for name, test := range tests {
+		t.Run(name, func(t *testing.T) {
+			require := require.New(t)
+			dir := t.TempDir()
+			archive, err := OpenArchiveTrie(dir, S5ArchiveConfig, NodeCacheConfig{Capacity: 1024}, ArchiveConfig{})
+			require.NoError(err)
+
+			// Accounts in different children of the root.
+			var picked []common.Address
+			seen := map[Nibble]bool{}
+			for i := 0; len(picked) <= deltaSlots; i++ {
+				addr := common.Address{byte(i)}
+				if nibble := AddressToNibblePath(addr, archive.forest)[0]; !seen[nibble] {
+					seen[nibble] = true
+					picked = append(picked, addr)
+				}
+			}
+
+			blocks := [][]common.Address{picked}
+			for _, change := range test.changes {
+				var addrs []common.Address
+				for _, i := range change {
+					addrs = append(addrs, picked[i])
+				}
+				blocks = append(blocks, addrs)
+			}
+			balances := map[common.Address]uint64{}
+			var want []map[common.Address]uint64
+			for block, addrs := range blocks {
+				update := common.Update{}
+				for _, addr := range addrs {
+					balances[addr] = uint64(block + 1)
+					update.Balances = append(update.Balances, common.BalanceUpdate{Account: addr, Balance: amount.New(uint64(block + 1))})
+				}
+				require.NoError(archive.Add(uint64(block), update, nil))
+				want = append(want, maps.Clone(balances))
+			}
+
+			baseOf := func(id NodeId) NodeId {
+				ref := NewNodeReference(id)
+				handle, err := archive.forest.getReadAccess(&ref)
+				require.NoError(err)
+				defer handle.Release()
+				return handle.Get().(*BranchNode).base
+			}
+			var roots []NodeId
+			for block, isDelta := range test.isDelta {
+				root, err := archive.roots.get(uint64(block))
+				require.NoError(err)
+				roots = append(roots, root.NodeRef.Id())
+				require.Equal(isDelta, roots[block].IsDeltaBranch())
+				if isDelta {
+					require.Equal(roots[0], baseOf(roots[block]))
+				}
+			}
+
+			// A delta replaced within a block was released, so every delta based
+			// on a root is itself a root.
+			ids, err := archive.forest.(*Forest).branchDeltas.GetIds()
+			require.NoError(err)
+			for i := ids.GetLowerBound(); i < ids.GetUpperBound(); i++ {
+				if id := DeltaBranchId(i); ids.Contains(i) && slices.Contains(roots, baseOf(id)) {
+					require.Contains(roots, id)
+				}
+			}
+			require.NoError(archive.Close())
+
+			// Deltas are completed from their base when loaded from disk.
+			archive, err = OpenArchiveTrie(dir, S5ArchiveConfig, NodeCacheConfig{Capacity: 1024}, ArchiveConfig{})
+			require.NoError(err)
+			for block, balances := range want {
+				for addr, balance := range balances {
+					got, err := archive.GetBalance(uint64(block), addr)
+					require.NoError(err)
+					require.Equal(amount.New(balance), got)
+				}
+			}
+			require.NoError(archive.Close())
+
+			require.NoError(VerifyArchiveTrie(context.Background(), dir, S5ArchiveConfig, NilVerificationObserver{}))
+		})
+	}
+}

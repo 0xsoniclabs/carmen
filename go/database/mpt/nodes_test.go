@@ -253,6 +253,27 @@ func TestBranchNode_IsDelta_IsTrueForABranchWithABase(t *testing.T) {
 	require.True((&BranchNode{base: BranchId(0)}).isDelta())
 }
 
+func TestBranchNode_fitsDelta_IsTrueIfTheChildIsInTheDeltaOrASlotIsFree(t *testing.T) {
+	tests := map[string]struct {
+		deltaMask uint16
+		index     byte
+		want      bool
+	}{
+		"empty delta":               {0, 3, true},
+		"free slot":                 {1 << 1, 3, true},
+		"full slots, child in it":   {1<<1 | 1<<3, 3, true},
+		"full slots, other child":   {1<<1 | 1<<2, 3, false},
+		"too many slots, in it":     {1<<1 | 1<<2 | 1<<3, 3, true},
+		"too many slots, other one": {1<<1 | 1<<2 | 1<<3, 4, false},
+	}
+	for name, test := range tests {
+		t.Run(name, func(t *testing.T) {
+			node := BranchNode{base: BranchId(5), deltaMask: test.deltaMask}
+			require.Equal(t, test.want, node.fitsDelta(test.index))
+		})
+	}
+}
+
 func TestBranchNode_GetDeltaBase_ReturnsTheBase(t *testing.T) {
 	require := require.New(t)
 	require.Equal(EmptyId(), (&BranchNode{}).GetDeltaBase())
@@ -285,6 +306,70 @@ func TestBranchNode_ApplyDeltaBase_FillsChildrenNotInDelta(t *testing.T) {
 	want.embeddedChildren = 1 << 4
 	want.dirtyHashes = 1<<1 | 1<<2
 	require.Equal(want, node)
+}
+
+func TestBranchNode_cloneForChange_CreatesACloneHoldingTheChange(t *testing.T) {
+	tests := map[string]struct {
+		base      NodeId
+		deltaMask uint16
+		wantBase  NodeId // empty if the clone is a full branch
+		wantMask  uint16
+	}{
+		"full branch becomes a delta of it":           {EmptyId(), 0, BranchId(7), 1 << 3},
+		"delta with a free slot keeps its base":       {BranchId(5), 1 << 1, BranchId(5), 1<<1 | 1<<3},
+		"delta already holding the child keeps it":    {BranchId(5), 1<<1 | 1<<3, BranchId(5), 1<<1 | 1<<3},
+		"delta with full slots becomes a full branch": {BranchId(5), 1<<1 | 1<<2, EmptyId(), 0},
+	}
+	for name, test := range tests {
+		t.Run(name, func(t *testing.T) {
+			require := require.New(t)
+			ctrl := gomock.NewController(t)
+			manager := NewMockNodeManager(ctrl)
+			clone := shared.MakeShared[Node](&BranchNode{})
+			cloneRef := NewNodeReference(BranchId(9))
+			if test.wantBase.IsEmpty() {
+				manager.EXPECT().createBranch().Return(cloneRef, clone.GetWriteHandle(), nil)
+			} else {
+				manager.EXPECT().createDeltaBranch().Return(cloneRef, clone.GetWriteHandle(), nil)
+			}
+			node := BranchNode{base: test.base, deltaMask: test.deltaMask}
+			node.children[1] = NewNodeReference(ValueId(1))
+			node.MarkFrozen()
+			ref := NewNodeReference(BranchId(7))
+
+			newRef, handle, err := node.cloneForChange(manager, &ref, 3)
+			require.NoError(err)
+			defer handle.Release()
+			require.Equal(cloneRef, newRef)
+			got := handle.Get().(*BranchNode)
+			require.Equal(test.wantBase, got.base)
+			require.Equal(test.wantMask, got.deltaMask)
+			require.Equal(node.children, got.children)
+			require.True(got.IsDirty())
+			require.False(got.IsFrozen())
+		})
+	}
+}
+
+func TestBranchNode_cloneForChange_ForwardsCreationErrors(t *testing.T) {
+	tests := map[string]BranchNode{
+		"clone as delta":       {},
+		"clone as full branch": {base: BranchId(5), deltaMask: 1<<1 | 1<<2},
+	}
+	for name, node := range tests {
+		t.Run(name, func(t *testing.T) {
+			require := require.New(t)
+			ctrl := gomock.NewController(t)
+			manager := NewMockNodeManager(ctrl)
+			injectedErr := errors.New("injected error")
+			manager.EXPECT().createBranch().AnyTimes().Return(NodeReference{}, shared.WriteHandle[Node]{}, injectedErr)
+			manager.EXPECT().createDeltaBranch().AnyTimes().Return(NodeReference{}, shared.WriteHandle[Node]{}, injectedErr)
+			ref := NewNodeReference(BranchId(7))
+
+			_, _, err := node.cloneForChange(manager, &ref, 3)
+			require.ErrorIs(err, injectedErr)
+		})
+	}
 }
 
 func TestBranchNode_GetAccount(t *testing.T) {
@@ -618,6 +703,76 @@ func TestBranchNode_Frozen_SetAccount_WithNewAccount_InOccupiedBranch(t *testing
 
 	ctxt.ExpectEqualTries(t, before, ref)
 	ctxt.ExpectEqualTries(t, after, newRoot)
+}
+
+func TestBranchNode_SetAccount_AddsTheChangeToTheMaskOfAnUnfrozenDelta(t *testing.T) {
+	require := require.New(t)
+	ctrl := gomock.NewController(t)
+	ctxt := newNodeContext(t, ctrl)
+	ref, handle := buildUnfrozenDelta(ctxt, 1<<4)
+	defer handle.Release()
+	ctxt.ExpectCreateAccount()
+
+	addr := common.Address{0xc1}
+	newRoot, changed, err := handle.Get().SetAccount(ctxt, &ref, handle, addr, addressToNibbles(addr), AccountInfo{Nonce: common.Nonce{1}})
+	require.NoError(err)
+	require.True(changed)
+	require.Equal(ref, newRoot)
+	branch := handle.Get().(*BranchNode)
+	require.Equal(BranchId(7), branch.base)
+	require.Equal(uint16(1<<4|1<<12), branch.deltaMask)
+	require.True(branch.children[12].Id().IsAccount())
+}
+
+func TestBranchNode_SetAccount_ReplacesAnUnfrozenDeltaWithFullSlotsByAFullBranch(t *testing.T) {
+	require := require.New(t)
+	ctrl := gomock.NewController(t)
+	ctxt := newNodeContext(t, ctrl)
+	ref, handle := buildUnfrozenDelta(ctxt, 1<<4|1<<8)
+	defer handle.Release()
+	ctxt.ExpectCreateAccount()
+	fullRef, full := ctxt.ExpectCreateBranch()
+	ctxt.EXPECT().release(RefTo(ref.Id())).Return(nil)
+
+	addr := common.Address{0xc1}
+	newRoot, changed, err := handle.Get().SetAccount(ctxt, &ref, handle, addr, addressToNibbles(addr), AccountInfo{Nonce: common.Nonce{1}})
+	require.NoError(err)
+	require.False(changed)
+	require.Equal(fullRef, newRoot)
+	fullHandle := full.GetReadHandle()
+	defer fullHandle.Release()
+	branch := fullHandle.Get().(*BranchNode)
+	require.False(branch.isDelta())
+	require.Zero(branch.deltaMask)
+	require.Equal(handle.Get().(*BranchNode).children[4], branch.children[4])
+	require.Equal(handle.Get().(*BranchNode).children[8], branch.children[8])
+	require.True(branch.children[12].Id().IsAccount())
+}
+
+func TestBranchNode_SetAccount_ForwardsErrorsWhenReplacingAnUnfrozenDelta(t *testing.T) {
+	ctrl := gomock.NewController(t)
+	ctxt := newNiceNodeContext(t, ctrl)
+	ref, handle := buildUnfrozenDelta(ctxt, 1<<4|1<<8)
+	addr := common.Address{0xc1}
+	countingManager := &errorInjectingNodeManager{NodeManager: ctxt, errorPosition: -1}
+	_, _, err := handle.Get().SetAccount(countingManager, &ref, handle, addr, addressToNibbles(addr), AccountInfo{Nonce: common.Nonce{1}})
+	handle.Release()
+	require.NoError(t, err)
+
+	for i := range countingManager.counter {
+		t.Run(fmt.Sprintf("failing_call_%d", i), func(t *testing.T) {
+			require := require.New(t)
+			ctrl := gomock.NewController(t)
+			ctxt := newNiceNodeContext(t, ctrl)
+			ref, handle := buildUnfrozenDelta(ctxt, 1<<4|1<<8)
+			defer handle.Release()
+			injectedErr := errors.New("injected error")
+			manager := &errorInjectingNodeManager{NodeManager: ctxt, errorPosition: i, err: injectedErr}
+
+			_, _, err := handle.Get().SetAccount(manager, &ref, handle, addr, addressToNibbles(addr), AccountInfo{Nonce: common.Nonce{1}})
+			require.ErrorIs(err, injectedErr)
+		})
+	}
 }
 
 func TestBranchNode_SetAccount_ToDefaultValue_MoreThanTwoBranches(t *testing.T) {
@@ -8060,6 +8215,21 @@ func testActions_AllErrorsAreForwardedInternal(t *testing.T, frozen bool, config
 	}
 }
 
+// buildUnfrozenDelta builds a mutable delta branch of base B-7 with accounts
+// at children 4 and 8 and the given children marked as changed.
+func buildUnfrozenDelta(ctxt *nodeContext, deltaMask uint16) (NodeReference, shared.WriteHandle[Node]) {
+	info := AccountInfo{Nonce: common.Nonce{1}}
+	ref, node := ctxt.Build(&Branch{children: Children{
+		4: &Account{address: common.Address{0x40}, info: info},
+		8: &Account{address: common.Address{0x81}, info: info},
+	}})
+	handle := node.GetWriteHandle()
+	branch := handle.Get().(*BranchNode)
+	branch.base = BranchId(7)
+	branch.deltaMask = deltaMask
+	return ref, handle
+}
+
 // errorInjectingNodeManager is a wrapper around a node manager capable of injecting errors
 // for selected manager interface calls.
 type errorInjectingNodeManager struct {
@@ -8123,6 +8293,14 @@ func (m *errorInjectingNodeManager) createBranch() (NodeReference, shared.WriteH
 	}
 	m.counter++
 	return m.NodeManager.createBranch()
+}
+
+func (m *errorInjectingNodeManager) createDeltaBranch() (NodeReference, shared.WriteHandle[Node], error) {
+	if m.counter == m.errorPosition {
+		return NodeReference{}, shared.WriteHandle[Node]{}, m.err
+	}
+	m.counter++
+	return m.NodeManager.createDeltaBranch()
 }
 
 func (m *errorInjectingNodeManager) createExtension() (NodeReference, shared.WriteHandle[Node], error) {
@@ -8369,6 +8547,8 @@ func newNodeContextWithConfig(t *testing.T, ctrl *gomock.Controller, config MptC
 		config:          config,
 	}
 	res.EXPECT().getConfig().AnyTimes().Return(config)
+	// Delta branches are plain branches in these tests; expectations are set on createBranch.
+	res.EXPECT().createDeltaBranch().AnyTimes().DoAndReturn(res.createBranch)
 	res.EXPECT().hashAddress(gomock.Any()).AnyTimes().DoAndReturn(common.Keccak256ForAddress)
 	res.EXPECT().hashKey(gomock.Any()).AnyTimes().DoAndReturn(common.Keccak256ForKey)
 	res.EXPECT().getHashFor(gomock.Any()).AnyTimes().DoAndReturn(func(ref *NodeReference) (common.Hash, error) {
