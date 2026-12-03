@@ -16,6 +16,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"slices"
 
@@ -133,6 +134,8 @@ func verifyForest(directory string, config MptConfig, roots iter_utils.ResultSeq
 		if err := file.VerifyStock[uint64](directory+"/branch_deltas", deltaEncoder); err != nil {
 			return err
 		}
+	} else if !errors.Is(err, fs.ErrNotExist) {
+		return err
 	}
 	if err := file.VerifyStock[uint64](directory+"/extensions", extensionEncoder); err != nil {
 		return err
@@ -787,6 +790,8 @@ func openVerificationNodeSource(ctx context.Context, directory string, config Mp
 		if err != nil {
 			return nil, err
 		}
+	} else if !errors.Is(err, fs.ErrNotExist) {
+		return nil, err
 	}
 	defer func() {
 		if !success {

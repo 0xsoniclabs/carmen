@@ -19,6 +19,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 
 	"github.com/0xsoniclabs/carmen/go/backend/stock"
@@ -103,6 +104,35 @@ func TestVerification_LiveTrieWithoutDeltaStockIsValid(t *testing.T) {
 	require.NoError(os.RemoveAll(filepath.Join(dir, "branch_deltas")))
 
 	require.NoError(VerifyFileLiveTrie(context.Background(), dir, S5LiveConfig, NilVerificationObserver{}))
+}
+
+func TestVerification_openVerificationNodeSource_ReportsADeltaStockThatCanNotBeChecked(t *testing.T) {
+	runVerificationTest(t, func(t *testing.T, dir string, config MptConfig, _ []Root) {
+		require := require.New(t)
+		// A link to itself can not be followed, which differs from a missing stock.
+		deltasDir := filepath.Join(dir, "branch_deltas")
+		require.NoError(os.RemoveAll(deltasDir))
+		require.NoError(os.Symlink(deltasDir, deltasDir))
+
+		_, err := openVerificationNodeSource(t.Context(), dir, config)
+		require.ErrorIs(err, syscall.ELOOP)
+	})
+}
+
+func TestVerification_verifyForest_ReportsADeltaStockThatCanNotBeChecked(t *testing.T) {
+	runVerificationTest(t, func(t *testing.T, dir string, config MptConfig, roots []Root) {
+		require := require.New(t)
+		deltasDir := filepath.Join(dir, "branch_deltas")
+		require.NoError(os.RemoveAll(deltasDir))
+		source, err := openVerificationNodeSource(t.Context(), dir, config)
+		require.NoError(err)
+		defer func() { require.NoError(source.Close()) }()
+		// A link to itself can not be followed, which differs from a missing stock.
+		require.NoError(os.Symlink(deltasDir, deltasDir))
+
+		err = verifyForest(dir, config, rootsFromSlice(roots), source, NilVerificationObserver{})
+		require.ErrorIs(err, syscall.ELOOP)
+	})
 }
 
 func TestVerification_VerificationObserverIsKeptUpdatedOnEvents(t *testing.T) {
