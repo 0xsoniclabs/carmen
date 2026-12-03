@@ -530,7 +530,7 @@ func TestSource_EmptyNodeId(t *testing.T) {
 }
 
 func TestOpenSource_Failing_MissingFiles(t *testing.T) {
-	tests := []string{"accounts", "extensions", "branches", "values"}
+	tests := []string{"accounts", "extensions", "branches", "branch_deltas", "values"}
 
 	for _, config := range allMptConfigs {
 		for _, test := range tests {
@@ -539,7 +539,7 @@ func TestOpenSource_Failing_MissingFiles(t *testing.T) {
 
 				dir := t.TempDir()
 				fmt.Printf("%s %s %s\n", config.Name, test, dir)
-				aEnc, bEnc, _, eEnc, vEnc := config.GetEncoders()
+				aEnc, bEnc, dEnc, eEnc, vEnc := config.GetEncoders()
 				// create all stocks first
 				stock1, err := file.OpenStock[uint64, mpt.AccountNode](aEnc, path.Join(dir, "accounts"))
 				if err != nil {
@@ -570,6 +570,14 @@ func TestOpenSource_Failing_MissingFiles(t *testing.T) {
 					t.Fatalf("failed to open stock: %v", err)
 				}
 				if err := stock4.Close(); err != nil {
+					t.Fatalf("failed to close stock: %v", err)
+				}
+
+				stock5, err := file.OpenStock[uint64, mpt.BranchNode](dEnc, path.Join(dir, "branch_deltas"))
+				if err != nil {
+					t.Fatalf("failed to open stock: %v", err)
+				}
+				if err := stock5.Close(); err != nil {
 					t.Fatalf("failed to close stock: %v", err)
 				}
 
