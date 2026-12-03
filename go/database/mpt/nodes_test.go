@@ -308,6 +308,70 @@ func TestBranchNode_ApplyDeltaBase_FillsChildrenNotInDelta(t *testing.T) {
 	require.Equal(want, node)
 }
 
+func TestBranchNode_cloneForChange_CreatesACloneHoldingTheChange(t *testing.T) {
+	tests := map[string]struct {
+		base      NodeId
+		deltaMask uint16
+		wantBase  NodeId // empty if the clone is a full branch
+		wantMask  uint16
+	}{
+		"full branch becomes a delta of it":           {EmptyId(), 0, BranchId(7), 1 << 3},
+		"delta with a free slot keeps its base":       {BranchId(5), 1 << 1, BranchId(5), 1<<1 | 1<<3},
+		"delta already holding the child keeps it":    {BranchId(5), 1<<1 | 1<<3, BranchId(5), 1<<1 | 1<<3},
+		"delta with full slots becomes a full branch": {BranchId(5), 1<<1 | 1<<2, EmptyId(), 0},
+	}
+	for name, test := range tests {
+		t.Run(name, func(t *testing.T) {
+			require := require.New(t)
+			ctrl := gomock.NewController(t)
+			manager := NewMockNodeManager(ctrl)
+			clone := shared.MakeShared[Node](&BranchNode{})
+			cloneRef := NewNodeReference(BranchId(9))
+			if test.wantBase.IsEmpty() {
+				manager.EXPECT().createBranch().Return(cloneRef, clone.GetWriteHandle(), nil)
+			} else {
+				manager.EXPECT().createDeltaBranch().Return(cloneRef, clone.GetWriteHandle(), nil)
+			}
+			node := BranchNode{base: test.base, deltaMask: test.deltaMask}
+			node.children[1] = NewNodeReference(ValueId(1))
+			node.MarkFrozen()
+			ref := NewNodeReference(BranchId(7))
+
+			newRef, handle, err := node.cloneForChange(manager, &ref, 3)
+			require.NoError(err)
+			defer handle.Release()
+			require.Equal(cloneRef, newRef)
+			got := handle.Get().(*BranchNode)
+			require.Equal(test.wantBase, got.base)
+			require.Equal(test.wantMask, got.deltaMask)
+			require.Equal(node.children, got.children)
+			require.True(got.IsDirty())
+			require.False(got.IsFrozen())
+		})
+	}
+}
+
+func TestBranchNode_cloneForChange_ForwardsCreationErrors(t *testing.T) {
+	tests := map[string]BranchNode{
+		"clone as delta":       {},
+		"clone as full branch": {base: BranchId(5), deltaMask: 1<<1 | 1<<2},
+	}
+	for name, node := range tests {
+		t.Run(name, func(t *testing.T) {
+			require := require.New(t)
+			ctrl := gomock.NewController(t)
+			manager := NewMockNodeManager(ctrl)
+			injectedErr := errors.New("injected error")
+			manager.EXPECT().createBranch().AnyTimes().Return(NodeReference{}, shared.WriteHandle[Node]{}, injectedErr)
+			manager.EXPECT().createDeltaBranch().AnyTimes().Return(NodeReference{}, shared.WriteHandle[Node]{}, injectedErr)
+			ref := NewNodeReference(BranchId(7))
+
+			_, _, err := node.cloneForChange(manager, &ref, 3)
+			require.ErrorIs(err, injectedErr)
+		})
+	}
+}
+
 func TestBranchNode_GetAccount(t *testing.T) {
 	ctrl := gomock.NewController(t)
 	ctxt := newNodeContext(t, ctrl)
