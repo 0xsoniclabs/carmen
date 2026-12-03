@@ -253,6 +253,27 @@ func TestBranchNode_IsDelta_IsTrueForABranchWithABase(t *testing.T) {
 	require.True((&BranchNode{base: BranchId(0)}).isDelta())
 }
 
+func TestBranchNode_fitsDelta_IsTrueIfTheChildIsInTheDeltaOrASlotIsFree(t *testing.T) {
+	tests := map[string]struct {
+		deltaMask uint16
+		index     byte
+		want      bool
+	}{
+		"empty delta":               {0, 3, true},
+		"free slot":                 {1 << 1, 3, true},
+		"full slots, child in it":   {1<<1 | 1<<3, 3, true},
+		"full slots, other child":   {1<<1 | 1<<2, 3, false},
+		"too many slots, in it":     {1<<1 | 1<<2 | 1<<3, 3, true},
+		"too many slots, other one": {1<<1 | 1<<2 | 1<<3, 4, false},
+	}
+	for name, test := range tests {
+		t.Run(name, func(t *testing.T) {
+			node := BranchNode{base: BranchId(5), deltaMask: test.deltaMask}
+			require.Equal(t, test.want, node.fitsDelta(test.index))
+		})
+	}
+}
+
 func TestBranchNode_GetDeltaBase_ReturnsTheBase(t *testing.T) {
 	require := require.New(t)
 	require.Equal(EmptyId(), (&BranchNode{}).GetDeltaBase())
