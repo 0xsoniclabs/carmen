@@ -105,24 +105,6 @@ func TestVerification_LiveTrieWithoutDeltaStockIsValid(t *testing.T) {
 	require.NoError(VerifyFileLiveTrie(context.Background(), dir, S5LiveConfig, NilVerificationObserver{}))
 }
 
-func TestVerification_FailureToFlushTheDeltaStockIsReported(t *testing.T) {
-	runVerificationTest(t, func(t *testing.T, dir string, config MptConfig, roots []Root) {
-		require := require.New(t)
-		require.NoError(os.Chmod(filepath.Join(dir, "branch_deltas", "meta.json"), 0400))
-
-		// The verification ends before any check is started.
-		ctrl := gomock.NewController(t)
-		observer := NewMockVerificationObserver(ctrl)
-		gomock.InOrder(
-			observer.EXPECT().StartVerification(),
-			observer.EXPECT().Progress("Obtaining read access to files ..."),
-			observer.EXPECT().EndVerification(gomock.Any()),
-		)
-
-		require.ErrorIs(verifyFileForest(context.Background(), dir, config, rootsFromSlice(roots), observer), os.ErrPermission)
-	})
-}
-
 func TestVerification_VerificationObserverIsKeptUpdatedOnEvents(t *testing.T) {
 	runVerificationTest(t, func(t *testing.T, dir string, config MptConfig, roots []Root) {
 

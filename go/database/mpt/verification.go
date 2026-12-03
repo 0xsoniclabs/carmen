@@ -793,11 +793,6 @@ func openVerificationNodeSource(ctx context.Context, directory string, config Mp
 			retErr = errors.Join(retErr, branchDeltas.Close())
 		}
 	}()
-	// A stock added to an existing database has no metadata until flushed,
-	// which the verification of the stock requires.
-	if err := branchDeltas.Flush(); err != nil {
-		return nil, err
-	}
 	extensions, err := file.OpenStock[uint64, ExtensionNode](extensionEncoder, directory+"/extensions")
 	if err != nil {
 		return nil, err
@@ -876,10 +871,6 @@ func (missingBranchStock) Get(index uint64) (BranchNode, error) {
 
 func (missingBranchStock) GetIds() (stock.IndexSet[uint64], error) {
 	return stock.MakeComplementSet[uint64](0, 0), nil
-}
-
-func (missingBranchStock) Flush() error {
-	return nil
 }
 
 func (missingBranchStock) Close() error {
