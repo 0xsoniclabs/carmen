@@ -755,7 +755,7 @@ type verificationNodeSource struct {
 	numberOfNodesIterated uint64
 }
 
-func openVerificationNodeSource(ctx context.Context, directory string, config MptConfig) (*verificationNodeSource, error) {
+func openVerificationNodeSource(ctx context.Context, directory string, config MptConfig) (_ *verificationNodeSource, retErr error) {
 	lock, err := openStateDirectory(directory)
 	if err != nil {
 		return nil, err
@@ -769,7 +769,7 @@ func openVerificationNodeSource(ctx context.Context, directory string, config Mp
 	}
 	defer func() {
 		if !success {
-			branches.Close()
+			retErr = errors.Join(retErr, branches.Close())
 		}
 	}()
 	// A database created before the stock of delta branches has none, and
@@ -785,7 +785,7 @@ func openVerificationNodeSource(ctx context.Context, directory string, config Mp
 	}
 	defer func() {
 		if !success {
-			branchDeltas.Close()
+			retErr = errors.Join(retErr, branchDeltas.Close())
 		}
 	}()
 	extensions, err := file.OpenStock[uint64, ExtensionNode](extensionEncoder, directory+"/extensions")
@@ -794,7 +794,7 @@ func openVerificationNodeSource(ctx context.Context, directory string, config Mp
 	}
 	defer func() {
 		if !success {
-			extensions.Close()
+			retErr = errors.Join(retErr, extensions.Close())
 		}
 	}()
 	accounts, err := file.OpenStock[uint64, AccountNode](accountEncoder, directory+"/accounts")
@@ -803,7 +803,7 @@ func openVerificationNodeSource(ctx context.Context, directory string, config Mp
 	}
 	defer func() {
 		if !success {
-			accounts.Close()
+			retErr = errors.Join(retErr, accounts.Close())
 		}
 	}()
 	values, err := file.OpenStock[uint64, ValueNode](valueEncoder, directory+"/values")
@@ -812,7 +812,7 @@ func openVerificationNodeSource(ctx context.Context, directory string, config Mp
 	}
 	defer func() {
 		if !success {
-			values.Close()
+			retErr = errors.Join(retErr, values.Close())
 		}
 	}()
 	accountIds, err := accounts.GetIds()
