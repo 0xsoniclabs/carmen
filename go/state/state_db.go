@@ -86,8 +86,13 @@ type VmStateDB interface {
 	RevertToSnapshot(int)
 
 	BeginTransaction()
-	// EndTransaction finalizes the current transaction according to the given revision.
-	EndTransaction(Revision)
+
+	// EndTransaction finalizes the current transaction according to the latest revision.
+	// Currently: `Cancun`
+	EndTransaction()
+
+	// EndTransactionWithRevision finalizes the current transaction according to the given revision.
+	EndTransactionWithRevision(Revision)
 
 	// InterTxSnapshot creates a restore point to the last executed transaction. Returns an identifier of the created snapshot to be used for reverting to it.
 	InterTxSnapshot() InterTxSnapshotID
@@ -1107,7 +1112,11 @@ func (s *stateDB) BeginTransaction() {
 	// Ignored
 }
 
-func (s *stateDB) EndTransaction(revision Revision) {
+func (s *stateDB) EndTransaction() {
+	s.EndTransactionWithRevision(CANCUN)
+}
+
+func (s *stateDB) EndTransactionWithRevision(revision Revision) {
 	// Updated committed state of storage.
 	for value := range s.writtenSlots {
 		oldValueCommitted := value.committed

@@ -277,8 +277,8 @@ func (t *transactionContext) Commit(revision Revision) error {
 	if t.state == nil {
 		return fmt.Errorf("transaction context is invalid")
 	}
-	t.state.EndTransaction(revision) // < commits changes
-	return t.end()                   // < releases resources
+	t.state.EndTransactionWithRevision(revision) // < commits changes
+	return t.end()                               // < releases resources
 }
 
 func (t *transactionContext) Abort() error {
