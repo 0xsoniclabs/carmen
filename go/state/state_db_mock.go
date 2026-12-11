@@ -193,15 +193,27 @@ func (mr *MockVmStateDBMockRecorder) Empty(arg0 any) *gomock.Call {
 }
 
 // EndTransaction mocks base method.
-func (m *MockVmStateDB) EndTransaction(arg0 Revision) {
+func (m *MockVmStateDB) EndTransaction() {
 	m.ctrl.T.Helper()
-	m.ctrl.Call(m, "EndTransaction", arg0)
+	m.ctrl.Call(m, "EndTransaction")
 }
 
 // EndTransaction indicates an expected call of EndTransaction.
-func (mr *MockVmStateDBMockRecorder) EndTransaction(arg0 any) *gomock.Call {
+func (mr *MockVmStateDBMockRecorder) EndTransaction() *gomock.Call {
 	mr.mock.ctrl.T.Helper()
-	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "EndTransaction", reflect.TypeOf((*MockVmStateDB)(nil).EndTransaction), arg0)
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "EndTransaction", reflect.TypeOf((*MockVmStateDB)(nil).EndTransaction))
+}
+
+// EndTransactionWithRevision mocks base method.
+func (m *MockVmStateDB) EndTransactionWithRevision(arg0 Revision) {
+	m.ctrl.T.Helper()
+	m.ctrl.Call(m, "EndTransactionWithRevision", arg0)
+}
+
+// EndTransactionWithRevision indicates an expected call of EndTransactionWithRevision.
+func (mr *MockVmStateDBMockRecorder) EndTransactionWithRevision(arg0 any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "EndTransactionWithRevision", reflect.TypeOf((*MockVmStateDB)(nil).EndTransactionWithRevision), arg0)
 }
 
 // Exist mocks base method.
@@ -847,15 +859,27 @@ func (mr *MockStateDBMockRecorder) EndEpoch(number any) *gomock.Call {
 }
 
 // EndTransaction mocks base method.
-func (m *MockStateDB) EndTransaction(arg0 Revision) {
+func (m *MockStateDB) EndTransaction() {
 	m.ctrl.T.Helper()
-	m.ctrl.Call(m, "EndTransaction", arg0)
+	m.ctrl.Call(m, "EndTransaction")
 }
 
 // EndTransaction indicates an expected call of EndTransaction.
-func (mr *MockStateDBMockRecorder) EndTransaction(arg0 any) *gomock.Call {
+func (mr *MockStateDBMockRecorder) EndTransaction() *gomock.Call {
 	mr.mock.ctrl.T.Helper()
-	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "EndTransaction", reflect.TypeOf((*MockStateDB)(nil).EndTransaction), arg0)
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "EndTransaction", reflect.TypeOf((*MockStateDB)(nil).EndTransaction))
+}
+
+// EndTransactionWithRevision mocks base method.
+func (m *MockStateDB) EndTransactionWithRevision(arg0 Revision) {
+	m.ctrl.T.Helper()
+	m.ctrl.Call(m, "EndTransactionWithRevision", arg0)
+}
+
+// EndTransactionWithRevision indicates an expected call of EndTransactionWithRevision.
+func (mr *MockStateDBMockRecorder) EndTransactionWithRevision(arg0 any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "EndTransactionWithRevision", reflect.TypeOf((*MockStateDB)(nil).EndTransactionWithRevision), arg0)
 }
 
 // Exist mocks base method.
@@ -1555,15 +1579,27 @@ func (mr *MockNonCommittableStateDBMockRecorder) Empty(arg0 any) *gomock.Call {
 }
 
 // EndTransaction mocks base method.
-func (m *MockNonCommittableStateDB) EndTransaction(arg0 Revision) {
+func (m *MockNonCommittableStateDB) EndTransaction() {
 	m.ctrl.T.Helper()
-	m.ctrl.Call(m, "EndTransaction", arg0)
+	m.ctrl.Call(m, "EndTransaction")
 }
 
 // EndTransaction indicates an expected call of EndTransaction.
-func (mr *MockNonCommittableStateDBMockRecorder) EndTransaction(arg0 any) *gomock.Call {
+func (mr *MockNonCommittableStateDBMockRecorder) EndTransaction() *gomock.Call {
 	mr.mock.ctrl.T.Helper()
-	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "EndTransaction", reflect.TypeOf((*MockNonCommittableStateDB)(nil).EndTransaction), arg0)
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "EndTransaction", reflect.TypeOf((*MockNonCommittableStateDB)(nil).EndTransaction))
+}
+
+// EndTransactionWithRevision mocks base method.
+func (m *MockNonCommittableStateDB) EndTransactionWithRevision(arg0 Revision) {
+	m.ctrl.T.Helper()
+	m.ctrl.Call(m, "EndTransactionWithRevision", arg0)
+}
+
+// EndTransactionWithRevision indicates an expected call of EndTransactionWithRevision.
+func (mr *MockNonCommittableStateDBMockRecorder) EndTransactionWithRevision(arg0 any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "EndTransactionWithRevision", reflect.TypeOf((*MockNonCommittableStateDB)(nil).EndTransactionWithRevision), arg0)
 }
 
 // Exist mocks base method.

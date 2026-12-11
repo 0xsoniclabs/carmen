@@ -124,7 +124,7 @@ func TestCarmen_StagedBlock_RollbackRestoresStateForEveryOperationCombination(t 
 					for _, op := range group {
 						op.Execute(db, rng)
 					}
-					db.EndTransaction(state.LatestRevision())
+					db.EndTransactionWithRevision(state.LatestRevision())
 					sb, err := db.EndBlock(block)
 					require.NoError(err)
 					staged = append(staged, sb)
@@ -174,7 +174,7 @@ func TestCarmen_StagedBlock_RollbackOfASameBlockCreateAndSuicideRestoresTheState
 				db.BeginBlock()
 				db.BeginTransaction()
 				db.AddBalance(address2, test.balanceBefore)
-				db.EndTransaction(state.LatestRevision())
+				db.EndTransactionWithRevision(state.LatestRevision())
 				endAndCommitBlock(t, db, 1)
 
 				initialHash := db.GetHash()
@@ -195,7 +195,7 @@ func TestCarmen_StagedBlock_RollbackOfASameBlockCreateAndSuicideRestoresTheState
 				db.SetState(address1, key1, val1)
 				db.AddBalance(address2, test.balanceBefore)
 				require.True(db.Suicide(address1))
-				db.EndTransaction(test.revision)
+				db.EndTransactionWithRevision(test.revision)
 				require.Equal(test.accountExists, db.Exist(address1))
 				require.Equal(test.balanceAfterSuicide, db.GetBalance(address1))
 				staged, err := db.EndBlock(2)
@@ -209,7 +209,7 @@ func TestCarmen_StagedBlock_RollbackOfASameBlockCreateAndSuicideRestoresTheState
 				db.BeginTransaction()
 				require.False(db.Exist(address1))
 				require.Equal(balance1, db.GetBalance(address2))
-				db.EndTransaction(state.LatestRevision())
+				db.EndTransactionWithRevision(state.LatestRevision())
 			})
 		})
 	}

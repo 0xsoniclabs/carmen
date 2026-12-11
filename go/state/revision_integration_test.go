@@ -19,7 +19,7 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func TestCarmen_Suicide_EndTransaction(t *testing.T) {
+func TestCarmen_Suicide_EndTransactionWithRevision(t *testing.T) {
 	balance := amount.New(12)
 	tests := map[string]struct {
 		revision            state.Revision
@@ -69,7 +69,7 @@ func TestCarmen_Suicide_EndTransaction(t *testing.T) {
 					require.True(db.Suicide(address1))
 					require.Equal(balance, db.GetBalance(address1))
 
-					db.EndTransaction(test.revision)
+					db.EndTransactionWithRevision(test.revision)
 					endAndCommitBlock(t, db, 0)
 
 					require.Equal(test.accountExists, db.Exist(address1))

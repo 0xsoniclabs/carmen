@@ -393,7 +393,7 @@ func TestHeadBlockContext_RunTransaction_ForwardsRevisionToState(t *testing.T) {
 			require := require.New(t)
 			ctrl := gomock.NewController(t)
 			stateDB := state.NewMockStateDB(ctrl)
-			stateDB.EXPECT().EndTransaction(revision)
+			stateDB.EXPECT().EndTransactionWithRevision(revision)
 			stateDB.EXPECT().Check()
 			block := &headBlockContext{
 				commonContext: commonContext{db: &database{}},
@@ -411,7 +411,7 @@ func TestArchiveBlockContext_RunTransaction_ForwardsRevisionToState(t *testing.T
 			require := require.New(t)
 			ctrl := gomock.NewController(t)
 			stateDB := state.NewMockNonCommittableStateDB(ctrl)
-			stateDB.EXPECT().EndTransaction(revision)
+			stateDB.EXPECT().EndTransactionWithRevision(revision)
 			stateDB.EXPECT().Check()
 			block := &archiveBlockContext{
 				commonContext: commonContext{db: &database{}},
@@ -427,7 +427,7 @@ func initHeadBlockContext(t *testing.T) HeadBlockContext {
 	ctrl := gomock.NewController(t)
 	stateDB := state.NewMockStateDB(ctrl)
 	stateDB.EXPECT().Check().Return(nil).AnyTimes()
-	stateDB.EXPECT().EndTransaction(LatestRevision()).AnyTimes()
+	stateDB.EXPECT().EndTransactionWithRevision(LatestRevision()).AnyTimes()
 	// A state db that applies a block always yields a staged block to decide on;
 	// committing it is what keeps the block.
 	staged := state.NewMockStagedBlock(ctrl)
@@ -451,7 +451,7 @@ func initHistoricBlockContext(t *testing.T) HistoricBlockContext {
 	ctrl := gomock.NewController(t)
 	stateDB := state.NewMockNonCommittableStateDB(ctrl)
 	stateDB.EXPECT().Check().Return(nil).AnyTimes()
-	stateDB.EXPECT().EndTransaction(LatestRevision()).AnyTimes()
+	stateDB.EXPECT().EndTransactionWithRevision(LatestRevision()).AnyTimes()
 	stateDB.EXPECT().Release().AnyTimes()
 	stateDB.EXPECT().AbortTransaction().AnyTimes()
 

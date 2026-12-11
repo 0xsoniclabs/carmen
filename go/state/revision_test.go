@@ -21,7 +21,7 @@ import (
 	"go.uber.org/mock/gomock"
 )
 
-func TestStateDB_Suicide_EndTransaction(t *testing.T) {
+func TestStateDB_Suicide_EndTransactionWithRevision(t *testing.T) {
 	balance := amount.New(10)
 	tests := map[string]struct {
 		revision            Revision
@@ -52,7 +52,7 @@ func TestStateDB_Suicide_EndTransaction(t *testing.T) {
 			require.True(db.Suicide(address1))
 			require.Equal(balance, db.GetBalance(address1))
 
-			db.EndTransaction(test.revision)
+			db.EndTransactionWithRevision(test.revision)
 
 			require.Equal(test.accountExists, db.Exist(address1))
 			require.Equal(test.balanceAfterSuicide, db.GetBalance(address1))
@@ -93,11 +93,11 @@ func TestStateDB_Suicide_RevertToInterTxSnapshot(t *testing.T) {
 			db.SetCode(address1, []byte{1, 2, 3})
 			db.SetState(address1, key1, val1)
 			db.AddBalance(address1, balance)
-			db.EndTransaction(test.revision)
+			db.EndTransactionWithRevision(test.revision)
 
 			snapshot := db.InterTxSnapshot()
 			require.True(db.Suicide(address1))
-			db.EndTransaction(test.revision)
+			db.EndTransactionWithRevision(test.revision)
 
 			require.Equal(test.accountExists, db.Exist(address1))
 			require.Equal(test.balanceAfterSuicide, db.GetBalance(address1))
@@ -149,7 +149,7 @@ func TestStateDB_Suicide_ClearsSubsequentWritesByRevision(t *testing.T) {
 			db.SetCode(address1, []byte{0x12, 0x34})
 			db.SetState(address1, key1, val2)
 			require.True(db.HasSuicided(address1))
-			db.EndTransaction(test.revision)
+			db.EndTransactionWithRevision(test.revision)
 			require.Equal(test.accountExists, db.Exist(address1))
 			require.False(db.HasSuicided(address1))
 			require.Equal(test.balanceAfterSuicide, db.GetBalance(address1))
@@ -195,7 +195,7 @@ func TestStateDB_SuicideAndCreateAccount_RecreatedAccountRetainsBalanceInAllRevi
 			require.False(db.HasSuicided(address1))
 			require.Equal(amount.New(12), db.GetBalance(address1))
 			db.AddBalance(address1, amount.New(5))
-			db.EndTransaction(test.revision)
+			db.EndTransactionWithRevision(test.revision)
 			// The account is no longer suicided at the end of the transaction, so its balance is not burned.
 			require.Equal(test.accountExists, db.Exist(address1))
 			require.Equal(test.balanceAfterSuicide, db.GetBalance(address1))
@@ -241,7 +241,7 @@ func TestStateDB_SuicideAndCreateAccountAndSuicide_BurnsBalanceByRevision(t *tes
 			db.AddBalance(address1, amount.New(5))
 			require.True(db.Suicide(address1))
 			require.True(db.HasSuicided(address1))
-			db.EndTransaction(test.revision)
+			db.EndTransactionWithRevision(test.revision)
 			require.Equal(test.accountExists, db.Exist(address1))
 			require.Equal(test.balanceAfterSuicide, db.GetBalance(address1))
 			require.Zero(db.GetNonce(address1))
