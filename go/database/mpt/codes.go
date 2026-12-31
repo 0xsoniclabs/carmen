@@ -11,6 +11,7 @@
 package mpt
 
 import (
+	"bytes"
 	"encoding/binary"
 	"errors"
 	"fmt"
@@ -93,7 +94,9 @@ func (c *codes) add(code []byte) (common.Hash, error) {
 	if has {
 		return hash, nil
 	}
-	if err := c.codes.Set(hash, code); err != nil {
+	// The given code may be a slice of a much larger buffer, which must not be
+	// kept alive by the cache.
+	if err := c.codes.Set(hash, bytes.Clone(code)); err != nil {
 		return common.Hash{}, err
 	}
 	return hash, nil
