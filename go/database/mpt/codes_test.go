@@ -275,6 +275,22 @@ func TestCodes_Add_KnownCodesAreNotRewritten(t *testing.T) {
 	require.Equal(sizeAfterFirstAdd, info.Size())
 }
 
+func TestCodes_Add_DoesNotRetainCallersBuffer(t *testing.T) {
+	require := require.New(t)
+	codes, err := openCodes(t.TempDir())
+	require.NoError(err)
+	defer func() { require.NoError(codes.Close()) }()
+
+	buffer := []byte{1, 2, 3, 4}
+	hash, err := codes.add(buffer[:2])
+	require.NoError(err)
+
+	buffer[0] = 0xff
+	got, err := codes.getCodeForHash(hash)
+	require.NoError(err)
+	require.Equal([]byte{1, 2}, got)
+}
+
 func TestCodes_getCodes_ReturnsAllCodes(t *testing.T) {
 	require := require.New(t)
 	codes, err := openCodes(t.TempDir())
